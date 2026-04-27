@@ -454,6 +454,248 @@ def table3_position_regression(results_dir, figures_dir):
 
 
 # ---------------------------------------------------------------------------
+# Figure 7 — Exp B: PE vector geometry (t-SNE + similarity + spatial/embed)
+#
+# Reads:
+#   exp_b_patches_{tag}.csv   — per-patch: row, col, dist_from_center,
+#                               patch_type, tsne1, tsne2
+#   exp_b_pairwise_{tag}.csv  — per-pair: spatial_dist, embed_dist, group_pair
+# ---------------------------------------------------------------------------
+
+_TYPE_COLORS = {"corner": "#d73027", "edge": "#1a9641", "center": "#2166ac"}
+
+_GROUP_COLORS = {
+    "Corner_within": "#d73027",
+    "Edge_within":   "#1a9641",
+    "Center_within": "#2166ac",
+    "Corner-Edge":   "#f46d43",
+    "Corner-Center": "#762a83",
+    "Edge-Center":   "#00bcd4",
+}
+
+# Canonical display order for the 6 similarity bars
+_SIM_ORDER = ["Corner_within", "Edge_within", "Center_within",
+              "Corner-Edge", "Corner-Center", "Edge-Center"]
+
+
+def fig7_pe_geometry(results_dir, figures_dir, tag="vit-b16_learned"):
+    """4-panel t-SNE + similarity bar + spatial/embed scatter and line."""
+    patches_path  = os.path.join(results_dir, f"exp_b_patches_{tag}.csv")
+    pairwise_path = os.path.join(results_dir, f"exp_b_pairwise_{tag}.csv")
+    if not os.path.exists(patches_path) or not os.path.exists(pairwise_path):
+        print(f"[skip Fig 7 ({tag})] CSV not found")
+        return
+
+    dfp  = pd.read_csv(patches_path)
+    dfpw = pd.read_csv(pairwise_path)
+
+    # ── Layout: 2×3 grid ─────────────────────────────────────────────────
+    fig = plt.figure(figsize=(DOUBLE * 1.4, DOUBLE))
+    gs  = fig.add_gridspec(2, 3, hspace=0.45, wspace=0.35)
+    ax_x    = fig.add_subplot(gs[0, 0])   # t-SNE coloured by X (col)
+    ax_y    = fig.add_subplot(gs[0, 1])   # t-SNE coloured by Y (row)
+    ax_dist = fig.add_subplot(gs[0, 2])   # t-SNE coloured by dist from centre
+    ax_type = fig.add_subplot(gs[1, 0])   # t-SNE coloured by patch type
+    ax_sim  = fig.add_subplot(gs[1, 1])   # similarity bar chart
+    ax_scat = fig.add_subplot(gs[1, 2])   # spatial vs embed scatter + line
+
+    tsne1, tsne2 = dfp["tsne1"].values, dfp["tsne2"].values
+    sc_kw = dict(s=28, linewidths=0, alpha=0.85)
+
+    # X-position (col)
+    sc = ax_x.scatter(tsne1, tsne2, c=dfp["col"], cmap="viridis", **sc_kw)
+    plt.colorbar(sc, ax=ax_x, fraction=0.046, label="X Coordinate")
+    ax_x.set_title("t-SNE: Colored by X Position")
+    ax_x.set_xlabel("t-SNE Component 1"); ax_x.set_ylabel("t-SNE Component 2")
+
+    # Y-position (row)
+    sc = ax_y.scatter(tsne1, tsne2, c=dfp["row"], cmap="plasma", **sc_kw)
+    plt.colorbar(sc, ax=ax_y, fraction=0.046, label="Y Coordinate")
+    ax_y.set_title("t-SNE: Colored by Y Position")
+    ax_y.set_xlabel("t-SNE Component 1"); ax_y.set_ylabel("t-SNE Component 2")
+
+    # Distance from centre
+    sc = ax_dist.scatter(tsne1, tsne2, c=dfp["dist_from_center"],
+                         cmap="RdBu_r", **sc_kw)
+    plt.colorbar(sc, ax=ax_dist, fraction=0.046, label="Distance")
+    ax_dist.set_title("t-SNE: Colored by Distance from Center")
+    ax_dist.set_xlabel("t-SNE Component 1"); ax_dist.set_ylabel("t-SNE Component 2")
+
+    # Patch type
+    for ptype, color in _TYPE_COLORS.items():
+        mask = dfp["patch_type"] == ptype
+        ax_type.scatter(tsne1[mask], tsne2[mask], c=color,
+                        label=ptype.capitalize(), **sc_kw)
+    ax_type.set_title("t-SNE: Colored by Patch Type")
+    ax_type.set_xlabel("t-SNE Component 1"); ax_type.set_ylabel("t-SNE Component 2")
+    ax_type.legend(fontsize=6, framealpha=0.7)
+
+    # ── Similarity bar chart ─────────────────────────────────────────────
+    group_means = dfpw.groupby("group_pair")["embed_dist"].mean()
+    # Convert embed_dist (1 - cos_sim) back to cosine_sim
+    cos_sim = {g: 1.0 - group_means.get(g, 0.0) for g in _SIM_ORDER}
+    overall_mean = float(np.mean(list(cos_sim.values())))
+
+    x = np.arange(len(_SIM_ORDER))
+    bars = [cos_sim[g] for g in _SIM_ORDER]
+    colors_bar = [_GROUP_COLORS[g] for g in _SIM_ORDER]
+    ax_sim.bar(x, bars, color=colors_bar, alpha=0.9)
+    ax_sim.axhline(overall_mean, color="black", linestyle="--", linewidth=1,
+                   label=f"Mean: {overall_mean:.4f}")
+    ax_sim.set_xticks(x)
+    labels_sim = [g.replace("_", "\n") for g in _SIM_ORDER]
+    ax_sim.set_xticklabels(labels_sim, fontsize=6)
+    ax_sim.set_ylabel("Cosine Similarity")
+    ax_sim.set_title("Similarity Analysis by Patch Type")
+    ax_sim.legend(fontsize=6, framealpha=0.7)
+
+    # ── Spatial vs embedding distance scatter + line ──────────────────────
+    sd = dfpw["spatial_dist"].values
+    ed = dfpw["embed_dist"].values
+    corr = float(np.corrcoef(sd, ed)[0, 1])
+
+    ax_scat.scatter(sd, ed, s=8, alpha=0.25, color="#2166ac")
+    ax_scat.text(0.05, 0.95, f"Correlation: {corr:.4f}",
+                 transform=ax_scat.transAxes, fontsize=7,
+                 bbox=dict(boxstyle="round,pad=0.3", fc="lightyellow", alpha=0.8),
+                 va="top")
+    ax_scat.set_xlabel("Spatial Distance (patches)")
+    ax_scat.set_ylabel("Embedding Distance (1 − cos sim)")
+    ax_scat.set_title("Spatial vs Embedding Distance")
+
+    # Overlay mean-by-bin line
+    bins = np.arange(0.5, sd.max() + 1.5, 1.0)
+    bin_ids = np.digitize(sd, bins)
+    bin_centres, bin_means = [], []
+    for b in range(1, len(bins) + 1):
+        mask = bin_ids == b
+        if mask.sum() >= 3:
+            bin_centres.append(float(bins[b - 1] + 0.5))
+            bin_means.append(float(ed[mask].mean()))
+    if bin_centres:
+        ax_scat.plot(bin_centres, bin_means, color="#d73027",
+                     marker="o", markersize=4, linewidth=1.5)
+
+    model_label = tag.replace("_", " / ")
+    fig.suptitle(f"PE Vector Geometry — {model_label}", fontsize=10, y=1.01)
+    plt.tight_layout()
+    out = os.path.join(figures_dir, f"fig7_pe_geometry_{tag}.pdf")
+    save(fig, out)
+
+
+# ---------------------------------------------------------------------------
+# Figure 8 — Exp B: Multi-variant t-SNE comparison
+#
+# One compact t-SNE panel per model variant (patch-type colouring).
+# Reads all exp_b_patches_*.csv files found in results_dir.
+# ---------------------------------------------------------------------------
+
+_VARIANT_DISPLAY = {
+    "vit-b16_learned":    "ViT-B/16\n(ImageNet)",
+    "vit-b16_sinusoidal": "ViT-B/16\n(Sinusoidal PE)",
+    "vit-b16_constant":   "ViT-B/16\n(Constant PE)",
+    "vit-b16-random_learned":    "ViT-B/16\n(Random weights)",
+    "vit-b16-cifar100_learned":  "ViT-B/16\n(CIFAR-100)",
+    "vit-b16-places365_learned": "ViT-B/16\n(Places365)",
+}
+
+
+def fig8_pe_geometry_comparison(results_dir, figures_dir):
+    """Side-by-side t-SNE panels for all available exp_b variants."""
+    patch_files = sorted(
+        f for f in os.listdir(results_dir) if f.startswith("exp_b_patches_")
+    )
+    if not patch_files:
+        print("[skip Fig 8] no exp_b_patches_*.csv found")
+        return
+
+    tags = [f[len("exp_b_patches_"):-len(".csv")] for f in patch_files]
+    n = len(tags)
+    ncols = min(n, 3)
+    nrows = (n + ncols - 1) // ncols
+
+    fig, axes = plt.subplots(nrows, ncols,
+                             figsize=(SINGLE * ncols * 1.1, SINGLE * nrows * 1.2),
+                             squeeze=False)
+
+    sc_kw = dict(s=20, linewidths=0, alpha=0.85)
+    for ax_row in axes:
+        for ax in ax_row:
+            ax.set_visible(False)
+
+    for k, tag in enumerate(tags):
+        r, c = divmod(k, ncols)
+        ax = axes[r][c]
+        ax.set_visible(True)
+
+        dfp = pd.read_csv(os.path.join(results_dir, f"exp_b_patches_{tag}.csv"))
+        for ptype, color in _TYPE_COLORS.items():
+            mask = dfp["patch_type"] == ptype
+            ax.scatter(dfp.loc[mask, "tsne1"], dfp.loc[mask, "tsne2"],
+                       c=color, label=ptype.capitalize(), **sc_kw)
+
+        ax.set_title(_VARIANT_DISPLAY.get(tag, tag), fontsize=7)
+        ax.set_xticks([]); ax.set_yticks([])
+        ax.set_xlabel("t-SNE 1", fontsize=6); ax.set_ylabel("t-SNE 2", fontsize=6)
+
+    # Shared legend
+    handles = [mpatches.Patch(color=c, label=t.capitalize())
+               for t, c in _TYPE_COLORS.items()]
+    fig.legend(handles=handles, loc="lower center", ncol=3,
+               fontsize=7, framealpha=0.7, bbox_to_anchor=(0.5, -0.02))
+
+    fig.suptitle("PE Geometry: t-SNE by Patch Type across Training Distributions",
+                 fontsize=9)
+    plt.tight_layout()
+    save(fig, os.path.join(figures_dir, "fig8_pe_geometry_comparison.pdf"))
+
+
+# ---------------------------------------------------------------------------
+# Figure 9 — Exp D: KL-prior robustness across training distributions
+#
+# Reads results/exp_d_robustness.csv
+# Grouped bar: x = PE config, bars grouped by variant.
+# ---------------------------------------------------------------------------
+
+def fig9_kl_robustness(results_dir, figures_dir):
+    path = os.path.join(results_dir, "exp_d_robustness.csv")
+    if not os.path.exists(path):
+        print(f"[skip Fig 9] {path} not found")
+        return
+
+    df = pd.read_csv(path)
+    df = df[df.image_type == "blank"]
+
+    variants  = list(df["variant"].unique())
+    pe_cfgs   = [c for c in PE_ORDER if c in df["pe_config"].unique()]
+
+    x = np.arange(len(pe_cfgs))
+    n_v = len(variants)
+    w   = 0.8 / n_v
+    palette_v = plt.cm.tab10(np.linspace(0, 1, n_v))
+
+    fig, ax = plt.subplots(figsize=(DOUBLE, 2.8))
+    for i, var in enumerate(variants):
+        sub = df[df.variant == var].set_index("pe_config")
+        vals   = [sub.loc[c, "kl_to_uniform"] if c in sub.index else 0.0 for c in pe_cfgs]
+        ci_lo  = [sub.loc[c, "kl_ci_low"]  if c in sub.index else 0.0 for c in pe_cfgs]
+        ci_hi  = [sub.loc[c, "kl_ci_high"] if c in sub.index else 0.0 for c in pe_cfgs]
+        errs   = [[v - lo for v, lo in zip(vals, ci_lo)],
+                  [hi - v for v, hi in zip(vals, ci_hi)]]
+        offset = (i - n_v / 2 + 0.5) * w
+        ax.bar(x + offset, vals, w, label=var.replace("/", "\n"),
+               color=palette_v[i], alpha=0.85, yerr=errs,
+               error_kw=dict(elinewidth=0.7, capsize=1.5))
+
+    ax.set_xticks(x); ax.set_xticklabels(pe_cfgs, fontsize=7)
+    ax.set_ylabel("KL to uniform (blank input)")
+    ax.set_title("PE-prior strength across training distributions (ViT-B/16 variants)")
+    ax.legend(ncol=2, fontsize=6, framealpha=0.7)
+    plt.tight_layout()
+    save(fig, os.path.join(figures_dir, "fig9_kl_robustness.pdf"))
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 def main():
@@ -474,6 +716,14 @@ def main():
     table1_ablation(args.results_dir, args.figures_dir)
     table2_cross_model(args.results_dir, args.figures_dir)
     table3_position_regression(args.results_dir, args.figures_dir)
+
+    # New: PE geometry and robustness figures
+    for tag in ["vit-b16_learned", "vit-b16_sinusoidal", "vit-b16_constant",
+                "vit-b16-random_learned", "vit-b16-cifar100_learned",
+                "vit-b16-places365_learned"]:
+        fig7_pe_geometry(args.results_dir, args.figures_dir, tag=tag)
+    fig8_pe_geometry_comparison(args.results_dir, args.figures_dir)
+    fig9_kl_robustness(args.results_dir, args.figures_dir)
     print("Done.")
 
 

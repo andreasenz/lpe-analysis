@@ -1,6 +1,7 @@
+import os
 import warnings
 import torch
-from transformers import ViTForImageClassification, ViTImageProcessor, ViTMAEModel
+from transformers import ViTForImageClassification, ViTImageProcessor, ViTMAEModel, AutoConfig
 
 warnings.filterwarnings("ignore")
 
@@ -21,6 +22,18 @@ MODEL_REGISTRY = {
 # absolute PE).
 PE_ONLY_REGISTRY = {
     "mae-b": ("facebook/vit-mae-base", 16, 14),
+}
+
+# Robustness-check variants (exp_d / exp_b).
+# "random" — ViT-B/16 architecture with random (untrained) weights.
+# "local"  — checkpoint saved by finetune_cifar100.py / finetune_places365.py.
+# The processor is always loaded from the HF base model so image pre-processing
+# stays identical across all variants.
+_BASE_HF_ID = "google/vit-base-patch16-224"
+VARIANT_REGISTRY = {
+    "vit-b16-random":    (_BASE_HF_ID, 16, 14, "random"),
+    "vit-b16-cifar100":  ("checkpoints/vit-b16-cifar100",  16, 14, "local"),
+    "vit-b16-places365": ("checkpoints/vit-b16-places365", 16, 14, "local"),
 }
 
 
@@ -78,6 +91,48 @@ def load_pe_only_model(name: str, device: torch.device | None = None):
     processor = ViTImageProcessor.from_pretrained(hf_id)
     model.to(device).eval()
     return model, processor, hf_id
+
+
+def load_model_variant(name: str, device: torch.device | None = None):
+    """
+    Load a model from VARIANT_REGISTRY.
+
+    "random" mode: ViT-B/16 architecture with random (untrained) weights.
+    "local"  mode: fine-tuned checkpoint saved under checkpoints/.
+
+    Returns (model, processor, display_name) — same shape as load_model().
+    Raises FileNotFoundError for "local" variants whose checkpoint does not
+    exist yet (run the finetune script first).
+    """
+    if name not in VARIANT_REGISTRY:
+        raise ValueError(f"Unknown variant '{name}'. Available: {list(VARIANT_REGISTRY)}")
+
+    hf_or_path, _, _, mode = VARIANT_REGISTRY[name]
+    if device is None:
+        device = get_device()
+
+    processor = ViTImageProcessor.from_pretrained(_BASE_HF_ID)
+
+    if mode == "random":
+        config = AutoConfig.from_pretrained(hf_or_path)
+        model = ViTForImageClassification(config)
+    elif mode == "local":
+        if not os.path.isdir(hf_or_path):
+            raise FileNotFoundError(
+                f"Checkpoint for '{name}' not found at '{hf_or_path}'. "
+                "Run the corresponding finetune script first."
+            )
+        try:
+            model = ViTForImageClassification.from_pretrained(
+                hf_or_path, attn_implementation="eager"
+            )
+        except TypeError:
+            model = ViTForImageClassification.from_pretrained(hf_or_path)
+    else:
+        raise ValueError(f"Unknown mode '{mode}' in VARIANT_REGISTRY['{name}']")
+
+    model.to(device).eval()
+    return model, processor, name
 
 
 def get_pe_tensor(model) -> torch.Tensor:
