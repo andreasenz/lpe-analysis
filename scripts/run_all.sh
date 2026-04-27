@@ -1,32 +1,76 @@
 #!/bin/bash
-# Submit all experiments to SLURM in the correct order.
-# Exp 2/6 depend on Exp 1/5 finishing first — use --dependency.
-# Exp D (scatter) is a post-processing figure that reads exp_a + exp7 results.
+# Run the full evaluation pipeline (no SLURM).
+#
+# Sequential mode (default, single GPU):
+#   bash scripts/run_all.sh
+#
+# Parallel mode (one model per GPU, N_GPU must match number of available GPUs):
+#   bash scripts/run_all.sh --parallel
+#
+# Smoke-test (tiny data, quick sanity check):
+#   bash scripts/run_all.sh --smoke
 
-set -e
-SCRIPTS="$(dirname "$0")"
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/_common.sh
 
-mkdir -p logs
+PARALLEL_FLAG=""; SMOKE=0
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --parallel) PARALLEL_FLAG="--parallel"; shift ;;
+    --smoke)    SMOKE=1; shift ;;
+    *) echo "Unknown arg: $1"; exit 1 ;;
+  esac
+done
 
-# Wave 1: fully independent
-JID1=$(sbatch --parsable "$SCRIPTS/submit_exp1.sh")
-JID3=$(sbatch --parsable "$SCRIPTS/submit_exp3.sh")
-JID4=$(sbatch --parsable "$SCRIPTS/submit_exp4.sh")
-JID5=$(sbatch --parsable "$SCRIPTS/submit_exp5.sh")
-JID7=$(sbatch --parsable "$SCRIPTS/submit_exp7.sh")
-JIDA=$(sbatch --parsable "$SCRIPTS/submit_exp_a.sh")   # Exp A: position regression (fast, CPU)
-JIDC=$(sbatch --parsable "$SCRIPTS/submit_exp_c.sh")   # Exp C: skip-position attack
+# Smoke-test overrides shrink dataset sizes for a quick end-to-end check
+if [[ $SMOKE -eq 1 ]]; then
+  echo "=== SMOKE TEST MODE (small data) ==="
+  EXTRA1="--n_images 50 --n_bootstrap 100"
+  EXTRA2="--n_images 20"
+  EXTRA3="--n_images 50 --n_bootstrap 100"
+  EXTRA4="--n_images 20"
+  EXTRA5="--n_images 50 --n_seeds 2"
+  EXTRA6="--n_images 20"
+  EXTRA7="--n_seeds 2"
+  EXTRAC="--n_images 50"
+else
+  EXTRA1=""; EXTRA2=""; EXTRA3=""
+  EXTRA4=""; EXTRA5=""; EXTRA6=""; EXTRA7=""; EXTRAC=""
+fi
 
-echo "Wave 1 submitted:"
-echo "  exp1=$JID1  exp3=$JID3  exp4=$JID4  exp5=$JID5  exp7=$JID7"
-echo "  exp_a=$JIDA  exp_c=$JIDC"
+echo "================================================"
+echo " PE Analysis — Full Pipeline"
+echo " parallel=$([[ -n $PARALLEL_FLAG ]] && echo yes || echo no)"
+echo " smoke=$SMOKE"
+echo "================================================"
 
-# Wave 2: depends on exp1 / exp5 completing
-JID2=$(sbatch --parsable --dependency=afterok:$JID1 "$SCRIPTS/submit_exp2.sh")
-JID6=$(sbatch --parsable --dependency=afterok:$JID5 "$SCRIPTS/submit_exp6.sh")
-
-echo "Wave 2 submitted: exp2=$JID2 (after $JID1)  exp6=$JID6 (after $JID5)"
+# ── Wave 1: fully independent experiments ──────────────────────────────────
 echo ""
-echo "Monitor with: squeue -u \$USER"
-echo "After all complete, run: python analysis/plot_paper.py"
-echo "(Fig 5 / Exp D scatter reads exp_a + exp7 results automatically)"
+echo "▶ Wave 1 (independent)"
+
+bash scripts/submit_exp_a.sh $PARALLEL_FLAG
+bash scripts/submit_exp1.sh  $PARALLEL_FLAG $EXTRA1
+bash scripts/submit_exp3.sh  $EXTRA3
+bash scripts/submit_exp4.sh  $PARALLEL_FLAG $EXTRA4
+bash scripts/submit_exp5.sh  $PARALLEL_FLAG $EXTRA5
+bash scripts/submit_exp7.sh  $PARALLEL_FLAG $EXTRA7
+bash scripts/submit_exp_c.sh $PARALLEL_FLAG $EXTRAC
+
+# ── Wave 2: depends on wave 1 ──────────────────────────────────────────────
+echo ""
+echo "▶ Wave 2 (requires exp1 and exp5)"
+
+bash scripts/submit_exp2.sh $PARALLEL_FLAG $EXTRA2
+bash scripts/submit_exp6.sh $PARALLEL_FLAG $EXTRA6
+
+# ── Generate all paper figures and tables ─────────────────────────────────
+echo ""
+echo "▶ Generating figures"
+python analysis/plot_paper.py
+
+echo ""
+echo "================================================"
+echo " All done.  Figures in: figures/"
+echo " Logs in:   logs/"
+echo "================================================"

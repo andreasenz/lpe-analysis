@@ -29,9 +29,12 @@ from sklearn.linear_model import Ridge, LogisticRegression
 from sklearn.model_selection import KFold, train_test_split
 from sklearn.metrics import accuracy_score
 
-from src.models import load_model, setup_sdpa, get_device, MODEL_REGISTRY
+from src.models import (load_model, load_pe_only_model, get_pe_tensor,
+                        setup_sdpa, get_device, MODEL_REGISTRY, PE_ONLY_REGISTRY)
 from src.pe_ops import pe_grid_side
 from analysis.stats import bootstrap_ci
+
+ALL_MODELS = {**MODEL_REGISTRY, **PE_ONLY_REGISTRY}
 
 N_FOLDS = 5
 PAIRS_PER_TRIAL = 5000
@@ -138,11 +141,16 @@ def relative_ordering_accuracy(pe_matrix: np.ndarray, side: int,
 def run(model_name: str, out_path: str):
     setup_sdpa()
     device = get_device()
-    model, _, hf_id = load_model(model_name, device)
+
+    if model_name in PE_ONLY_REGISTRY:
+        model, _, hf_id = load_pe_only_model(model_name, device)
+    else:
+        model, _, hf_id = load_model(model_name, device)
+
     side = pe_grid_side(model)
 
-    # Extract raw PE matrix (no CLS token)
-    pe_raw = model.vit.embeddings.position_embeddings.data[0, 1:, :]  # [196, 768]
+    # Extract raw PE matrix (no CLS token) — works for both ViT and MAE
+    pe_raw = get_pe_tensor(model).data[0, 1:, :]  # [196, 768]
     pe_np  = pe_raw.cpu().numpy()
     d_model = pe_np.shape[1]
 
@@ -170,7 +178,7 @@ def run(model_name: str, out_path: str):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", required=True, choices=list(MODEL_REGISTRY))
+    parser.add_argument("--model", required=True, choices=list(ALL_MODELS))
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
     run(args.model, args.out)

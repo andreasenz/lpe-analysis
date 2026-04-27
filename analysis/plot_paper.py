@@ -52,7 +52,7 @@ PALETTE = {
     "roll_dy7": "#abd9e9",
     "flipPE":   "#4dac26",
 }
-MODEL_ORDER = ["vit-b16", "vit-l16", "deit-s", "deit-b", "beit-b"]
+MODEL_ORDER = ["vit-b16", "vit-l16", "deit-s", "deit-b", "mae-b"]
 PE_ORDER    = ["normal", "no_pe", "random", "roll_dy3", "roll_dy7", "flipPE"]
 
 
@@ -293,7 +293,7 @@ TRAINING_OBJECTIVE = {
     "vit-l16": ("supervised",    "#2166ac"),
     "deit-s":  ("distillation",  "#f46d43"),
     "deit-b":  ("distillation",  "#f46d43"),
-    "beit-b":  ("masked-image",  "#1a9641"),
+    "mae-b":   ("masked-image",  "#1a9641"),
 }
 
 

@@ -1,9 +1,10 @@
 """PE permutation utilities: flip, roll, arbitrary grid permutations."""
 import numpy as np
+from src.models import get_pe_tensor
 
 
 def pe_grid_side(model) -> int:
-    T = model.vit.embeddings.position_embeddings.shape[1]  # CLS + patches
+    T = get_pe_tensor(model).shape[1]  # CLS + patches
     P = T - 1
     side = int(np.sqrt(P))
     assert side * side == P, f"Non-square patch grid: P={P}"

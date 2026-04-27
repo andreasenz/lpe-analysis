@@ -55,6 +55,7 @@ def build_pair_dataset(patch_emb: np.ndarray, seed: int):
 
 
 def probe_one(X, y, seed):
+    print("    Probing with logistic regression...")
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=seed, stratify=y)
     clf = LogisticRegression(max_iter=2000, random_state=seed)
     clf.fit(Xtr, ytr)
@@ -64,6 +65,7 @@ def probe_one(X, y, seed):
 def run(model_name, n_seeds, out_path):
     setup_sdpa()
     device = get_device()
+    print(f"Running Exp 7 (Relational Probe) on {model_name} with {n_seeds} seeds...")
     model, processor, hf_id = load_model(model_name, device)
     side = pe_grid_side(model)
 
@@ -78,7 +80,7 @@ def run(model_name, n_seeds, out_path):
                     images = make_blank_images(N_IMAGES)
                 else:
                     images = make_noise_images(N_IMAGES, seed=seed)
-
+                print(f"  Seed {seed}: Extracting features with PE mode '{pe_mode}'...")
                 _, pf, _ = extract_features_with_pe(model, processor, images,
                                                      pe_mode=pe_mode,
                                                      permute_indices=perm,

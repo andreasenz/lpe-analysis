@@ -1,3 +1,7 @@
 *.pdf
 *.ipynb
 *.md
+logs/
+results/
+figures/
+__pycache__/
